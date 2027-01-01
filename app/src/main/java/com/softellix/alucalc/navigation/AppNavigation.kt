@@ -343,6 +343,19 @@ fun AppNavigation() {
                     viewModel = sharedViewModel,
                     onBackClick = {
                         navController.popBackStack()
+                    },
+                    onMaterialPlanClick = {
+                        navController.navigate("material_plan")
+                    }
+                )
+            }
+
+            // Route 11: Handle / Interlock Material Plan
+            composable("material_plan") {
+                MaterialPlanScreen(
+                    viewModel = sharedViewModel,
+                    onBackClick = {
+                        navController.popBackStack()
                     }
                 )
             }
