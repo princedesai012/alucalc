@@ -28,12 +28,14 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Material plan: how much handle / interlock stock (12, 15, 16 feet bars)
- * to order for this project and how to cut it with least wastage.
+ * Material plan: how much handle / interlock / bearing patti stock
+ * (12, 15, 16 feet bars) to order for this project and how to cut it
+ * with least wastage.
  *
  * Piece lengths come from the app calculation (handle = height - 1.5 inch,
- * 2 pcs/window; interlock = same length, 2/4/6 pcs by track). Handle and
- * interlock are different material, so each gets its own cutting plan.
+ * 2 pcs/window; interlock = same length, 2/4/6 pcs by track; bearing
+ * patti = the "Top & Bottom" part). Each is different material, so each
+ * gets its own cutting plan.
  */
 @Composable
 fun MaterialPlanScreen(
@@ -44,22 +46,31 @@ fun MaterialPlanScreen(
     val addedWindows = viewModel.addedWindows
 
     val pieceLists = remember(reportData, addedWindows.size) {
-        extractHandleInterlockPieces(viewModel)
+        extractMaterialPieces(viewModel)
     }
     val handlePieces = pieceLists.first
     val interlockPieces = pieceLists.second
-    val hasWindows = handlePieces.isNotEmpty() || interlockPieces.isNotEmpty()
+    val bearingPieces = pieceLists.third
+    val hasWindows = handlePieces.isNotEmpty() || interlockPieces.isNotEmpty() ||
+        bearingPieces.isNotEmpty()
 
     var handlePlan by remember { mutableStateOf<MaterialPlan?>(null) }
     var interlockPlan by remember { mutableStateOf<MaterialPlan?>(null) }
+    var bearingPlan by remember { mutableStateOf<MaterialPlan?>(null) }
 
     LaunchedEffect(pieceLists) {
         if (hasWindows) {
             val plans = withContext(Dispatchers.Default) {
-                CuttingOptimizer.solve(handlePieces) to CuttingOptimizer.solve(interlockPieces)
+                Triple(
+                    CuttingOptimizer.solve(handlePieces),
+                    CuttingOptimizer.solve(interlockPieces),
+                    if (bearingPieces.isEmpty()) null
+                    else CuttingOptimizer.solve(bearingPieces)
+                )
             }
             handlePlan = plans.first
             interlockPlan = plans.second
+            bearingPlan = plans.third
         }
     }
 
@@ -104,7 +115,8 @@ fun MaterialPlanScreen(
                     )
                 }
             }
-            handlePlan == null || interlockPlan == null -> {
+            handlePlan == null || interlockPlan == null ||
+                (bearingPieces.isNotEmpty() && bearingPlan == null) -> {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -124,6 +136,24 @@ fun MaterialPlanScreen(
                     title = LanguageManager.tr("interlock"),
                     plan = interlockPlan!!
                 )
+                Spacer(modifier = Modifier.height(16.dp))
+                if (bearingPlan != null) {
+                    MaterialPlanSection(
+                        title = LanguageManager.tr("bearing_patti"),
+                        plan = bearingPlan!!
+                    )
+                } else {
+                    // No "Top & Bottom" part in the calculation: say so
+                    // plainly instead of inventing a bearing length.
+                    SectionCard(title = LanguageManager.tr("bearing_patti")) {
+                        Text(
+                            LanguageManager.tr("no_bearing_material"),
+                            fontSize = 13.sp,
+                            color = Color.Gray,
+                            lineHeight = 18.sp
+                        )
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
@@ -230,15 +260,19 @@ private fun MaterialSummaryRow(label: String, value: String) {
 }
 
 /**
- * Expands the project windows into individual handle and interlock piece
- * lengths (inches). Prefers the backend calculation values; falls back to
- * height - 1.5 inch with 2 handle pcs and 2/4/6 interlock pcs by track.
+ * Expands the project windows into individual handle, interlock and
+ * bearing patti piece lengths (inches). Handle/interlock prefer the
+ * backend calculation values and fall back to height - 1.5 inch with
+ * 2 handle pcs and 2/4/6 interlock pcs by track. Bearing patti comes
+ * only from the calculation "Top & Bottom" part (value x totalPieces);
+ * a window without that part is skipped, never guessed.
  */
-private fun extractHandleInterlockPieces(
+private fun extractMaterialPieces(
     viewModel: ProjectViewModel
-): Pair<List<Double>, List<Double>> {
+): Triple<List<Double>, List<Double>, List<Double>> {
     val handlePieces = mutableListOf<Double>()
     val interlockPieces = mutableListOf<Double>()
+    val bearingPieces = mutableListOf<Double>()
 
     fun interlockPerWindow(track: String): Int = when {
         track.contains("THREE", ignoreCase = true) || track == "3T" -> 4
@@ -253,7 +287,9 @@ private fun extractHandleInterlockPieces(
         handleValue: Double?,
         handleTotalPieces: Int?,
         interlockValue: Double?,
-        interlockTotalPieces: Int?
+        interlockTotalPieces: Int?,
+        bearingValue: Double?,
+        bearingTotalPieces: Int?
     ) {
         val qty = quantity.coerceAtLeast(1)
         val fallbackLength = heightInches - 1.5
@@ -264,11 +300,20 @@ private fun extractHandleInterlockPieces(
             ?: (interlockPerWindow(track) * qty)
         if (handleLength > 0) repeat(handleCount) { handlePieces.add(handleLength) }
         if (interlockLength > 0) repeat(interlockCount) { interlockPieces.add(interlockLength) }
+        // Bearing patti: only the calculated "Top & Bottom" part counts.
+        if (bearingValue != null && bearingValue > 0 &&
+            bearingTotalPieces != null && bearingTotalPieces > 0
+        ) {
+            repeat(bearingTotalPieces) { bearingPieces.add(bearingValue) }
+        }
     }
 
     val apiWindows = viewModel.reportResponse?.windows
     if (!apiWindows.isNullOrEmpty()) {
         apiWindows.forEach { win ->
+            val bearingPart = win.calculation?.parts?.firstOrNull {
+                it.name.equals("Top & Bottom", ignoreCase = true)
+            }
             addPieces(
                 heightInches = win.height,
                 quantity = win.quantity,
@@ -276,11 +321,16 @@ private fun extractHandleInterlockPieces(
                 handleValue = win.calculation?.handleHeight?.value,
                 handleTotalPieces = win.calculation?.handleHeight?.totalPieces,
                 interlockValue = win.calculation?.interlockHeight?.value,
-                interlockTotalPieces = win.calculation?.interlockHeight?.totalPieces
+                interlockTotalPieces = win.calculation?.interlockHeight?.totalPieces,
+                bearingValue = bearingPart?.value,
+                bearingTotalPieces = bearingPart?.totalPieces
             )
         }
     } else {
         viewModel.addedWindows.forEach { item ->
+            val bearingPart = item.calculation?.parts?.firstOrNull {
+                it.name.equals("Top & Bottom", ignoreCase = true)
+            }
             addPieces(
                 heightInches = item.decimalHeight,
                 quantity = item.qty.toIntOrNull() ?: 1,
@@ -288,11 +338,13 @@ private fun extractHandleInterlockPieces(
                 handleValue = item.calculation?.handleHeight?.value,
                 handleTotalPieces = item.calculation?.handleHeight?.totalPieces,
                 interlockValue = item.calculation?.interlockHeight?.value,
-                interlockTotalPieces = item.calculation?.interlockHeight?.totalPieces
+                interlockTotalPieces = item.calculation?.interlockHeight?.totalPieces,
+                bearingValue = bearingPart?.value,
+                bearingTotalPieces = bearingPart?.totalPieces
             )
         }
     }
-    return handlePieces to interlockPieces
+    return Triple(handlePieces, interlockPieces, bearingPieces)
 }
 
 /** 46.5 inch -> 46" 4d ; 48.0 inch -> 48" (same style as window sizes). */
