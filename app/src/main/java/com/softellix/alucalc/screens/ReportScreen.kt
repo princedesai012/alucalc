@@ -56,7 +56,8 @@ data class ReportWindowModel(
 @Composable
 fun ReportScreen(
     viewModel: ProjectViewModel,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onMaterialPlanClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokenStore = remember { TokenStore(context) }
@@ -312,6 +313,11 @@ fun ReportScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
+        AluPrimaryButton(
+            text = LanguageManager.tr("material_plan_btn"),
+            onClick = onMaterialPlanClick
+        )
+        Spacer(modifier = Modifier.height(12.dp))
         AluOutlinedButton(
             text = LanguageManager.tr("download_pdf"),
             onClick = {
